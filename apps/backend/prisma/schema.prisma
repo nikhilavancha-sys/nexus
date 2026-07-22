@@ -1,0 +1,203 @@
+datasource db {
+  provider   = "postgresql"
+  url        = env("DATABASE_URL")
+  extensions = [pgvector(map: "vector")]
+}
+
+generator client {
+  provider        = "prisma-client-js"
+  previewFeatures = ["postgresqlExtensions"]
+}
+
+enum Role {
+  USER
+  ADMIN
+}
+
+enum ProjectStatus {
+  DRAFT
+  PENDING_ANALYSIS
+  ANALYZED
+  FAILED
+}
+
+enum AIAnalysisStatus {
+  QUEUED
+  PROCESSING
+  COMPLETED
+  FAILED
+}
+
+model User {
+  id             String    @id @default(uuid()) @db.Uuid
+  authProviderId String?   @unique @map("auth_provider_id")
+  email          String    @unique
+  username       String    @unique
+  passwordHash   String?   @map("password_hash")
+  fullName       String    @map("full_name")
+  avatarUrl      String?   @map("avatar_url")
+  role           Role      @default(USER)
+  createdAt      DateTime  @default(now()) @map("created_at")
+  updatedAt      DateTime  @updatedAt @map("updated_at")
+  deletedAt      DateTime? @map("deleted_at")
+
+  profile        Profile?
+  projects       Project[]
+  inferredSkills InferredSkill[]
+
+  @@map("users")
+}
+
+model Profile {
+  id             String   @id @default(uuid()) @db.Uuid
+  userId         String   @unique @map("user_id") @db.Uuid
+  headline       String?
+  bio            String?
+  githubUsername String?  @map("github_username")
+  websiteUrl     String?  @map("website_url")
+  skillsCached   Json?    @map("skills_cached")
+  createdAt      DateTime @default(now()) @map("created_at")
+  updatedAt      DateTime @updatedAt @map("updated_at")
+
+  user User @relation(fields: [userId], references: [id], onDelete: Cascade)
+
+  @@map("profiles")
+}
+
+model Project {
+  id          String        @id @default(uuid()) @db.Uuid
+  userId      String        @map("user_id") @db.Uuid
+  title       String
+  tagline     String
+  description String
+  githubUrl   String?       @map("github_url")
+  liveDemoUrl String?       @map("live_demo_url")
+  status      ProjectStatus @default(DRAFT)
+  isPublic    Boolean       @default(true) @map("is_public")
+  viewsCount  Int           @default(0) @map("views_count")
+  createdAt   DateTime      @default(now()) @map("created_at")
+  updatedAt   DateTime      @updatedAt @map("updated_at")
+  deletedAt   DateTime?     @map("deleted_at")
+
+  user         User                @relation(fields: [userId], references: [id], onDelete: Cascade)
+  evidence     ProjectEvidence[]
+  aiAnalysis   AIAnalysis?
+  problem      Problem?
+  technologies ProjectTechnology[]
+
+  @@index([userId])
+  @@index([status])
+  @@map("projects")
+}
+
+model ProjectEvidence {
+  id            String   @id @default(uuid()) @db.Uuid
+  projectId     String   @map("project_id") @db.Uuid
+  fileName      String   @map("file_name")
+  fileType      String   @map("file_type")
+  fileSizeBytes Long     @map("file_size_bytes")
+  storageKey    String   @map("storage_key")
+  extractedText String?  @map("extracted_text")
+  createdAt     DateTime @default(now()) @map("created_at")
+
+  project Project @relation(fields: [projectId], references: [id], onDelete: Cascade)
+
+  @@index([projectId])
+  @@map("project_evidence")
+}
+
+model AIAnalysis {
+  id              String           @id @default(uuid()) @db.Uuid
+  projectId       String           @unique @map("project_id") @db.Uuid
+  status          AIAnalysisStatus @default(QUEUED)
+  confidenceScore Float?           @map("confidence_score")
+  reasoning       String?
+  rawResponse     Json?            @map("raw_response")
+  tokenUsage      Json?            @map("token_usage")
+  errorMessage    String?          @map("error_message")
+  completedAt     DateTime?        @map("completed_at")
+  createdAt       DateTime         @default(now()) @map("created_at")
+
+  project Project  @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  problem Problem?
+
+  @@map("ai_analyses")
+}
+
+model Problem {
+  id                  String   @id @default(uuid()) @db.Uuid
+  projectId           String   @unique @map("project_id") @db.Uuid
+  aiAnalysisId        String   @unique @map("ai_analysis_id") @db.Uuid
+  statement           String
+  domain              String
+  difficulty          Int
+  architecturePattern String?  @map("architecture_pattern")
+  summary             String
+  embedding           Unsupported("vector(384)")?
+  createdAt           DateTime @default(now()) @map("created_at")
+
+  project        Project            @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  aiAnalysis     AIAnalysis         @relation(fields: [aiAnalysisId], references: [id], onDelete: Cascade)
+  challenges     ProblemChallenge[]
+  inferredSkills InferredSkill[]
+
+  @@index([domain])
+  @@index([difficulty])
+  @@map("problems")
+}
+
+model ProblemChallenge {
+  id          String @id @default(uuid()) @db.Uuid
+  problemId   String @map("problem_id") @db.Uuid
+  title       String
+  description String
+  resolution  String
+
+  problem Problem @relation(fields: [problemId], references: [id], onDelete: Cascade)
+
+  @@index([problemId])
+  @@map("problem_challenges")
+}
+
+model Technology {
+  id       String @id @default(uuid()) @db.Uuid
+  name     String @unique
+  slug     String @unique
+  category String
+
+  projects       ProjectTechnology[]
+  inferredSkills InferredSkill[]
+
+  @@map("technologies")
+}
+
+model ProjectTechnology {
+  id           String @id @default(uuid()) @db.Uuid
+  projectId    String @map("project_id") @db.Uuid
+  technologyId String @map("technology_id") @db.Uuid
+  role         String
+
+  project    Project    @relation(fields: [projectId], references: [id], onDelete: Cascade)
+  technology Technology @relation(fields: [technologyId], references: [id], onDelete: Cascade)
+
+  @@unique([projectId, technologyId])
+  @@map("project_technologies")
+}
+
+model InferredSkill {
+  id              String   @id @default(uuid()) @db.Uuid
+  userId          String   @map("user_id") @db.Uuid
+  problemId       String   @map("problem_id") @db.Uuid
+  technologyId    String?  @map("technology_id") @db.Uuid
+  skillName       String   @map("skill_name")
+  evidenceSummary String   @map("evidence_summary")
+  confidenceScore Float    @map("confidence_score")
+  createdAt       DateTime @default(now()) @map("created_at")
+
+  user       User        @relation(fields: [userId], references: [id], onDelete: Cascade)
+  problem    Problem     @relation(fields: [problemId], references: [id], onDelete: Cascade)
+  technology Technology? @relation(fields: [technologyId], references: [id], onDelete: SetNull)
+
+  @@index([userId])
+  @@map("inferred_skills")
+}
